@@ -1,13 +1,15 @@
 // Bouton micro du composeur (slot `composer.before_send`).
 //
-// Cliquer ouvre le micro : une onde suit la voix, un compteur dit depuis
-// combien de temps on parle. Le carré termine ; Échap ou la croix annule. Le
-// clip part vers `ui_transcribe_clip` (outil réservé au panneau, invisible du
+// Le bouton garde la même taille dans tous ses états (repos, préparation,
+// écoute, transcription) : le champ de saisie et Envoyer ne bougent pas. Cliquer
+// ouvre le micro, un halo suit la voix ; cliquer de nouveau termine. Le détail
+// (onde, durée, annulation) tient dans une ligne posée au-dessus du composeur,
+// hors de la mise en page. Échap ou la croix annule. Le clip part vers `ui_transcribe_clip` (outil réservé au panneau, invisible du
 // modèle), puis le texte s'écrit dans le champ de saisie, lettre après lettre.
 //
 // Avec le modèle de transcription en direct installé (catalogue du morph), le
-// texte s'affiche pendant qu'on parle, au-dessus du composeur : provisoire en
-// atténué, définitif à chaque silence.
+// texte s'écrit pendant qu'on parle, en atténué dans le champ, et devient
+// définitif à la fin.
 //
 // Rendu dans le document, avec les classes de l'application : pas de racine
 // fantôme, le thème de l'hôte s'applique. Aucun attribut `style` : la
@@ -24,6 +26,9 @@
     '<path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>';
   var STOP =
     '<svg width="11" height="11" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="3" fill="currentColor"/></svg>';
+  var ATTENTE =
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">' +
+    '<circle cx="12" cy="12" r="9" opacity="0.25"/><path d="M12 3a9 9 0 0 1 9 9"/></svg>';
   var CROIX =
     '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" ' +
     'stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
@@ -63,15 +68,41 @@
     return s;
   }
 
-  var ROND = {
+  /** Le bouton : 32 px de côté, dans tous les états. */
+  var COTE = {
+    boxSizing: "border-box",
     display: "inline-grid",
     placeItems: "center",
-    minWidth: "24px",
-    minHeight: "24px",
+    flex: "none",
+    width: "32px",
+    height: "32px",
+    minWidth: "0",
+    minHeight: "0",
     padding: "0",
-    border: "0",
+    gap: "0",
     borderRadius: "50%",
-    cursor: "pointer",
+  };
+
+  // La place de la ligne d'état. L'application la fournit par sa classe ; une
+  // version plus ancienne ne la connaît pas, d'où ces styles.
+  var LIGNE = {
+    position: "absolute",
+    right: "0",
+    bottom: "calc(100% + 8px)",
+    zIndex: "20",
+    display: "flex",
+    alignItems: "center",
+    gap: "8px",
+    boxSizing: "border-box",
+    maxWidth: "100%",
+    minHeight: "40px",
+    padding: "0 4px 0 12px",
+    fontSize: "12.5px",
+    whiteSpace: "nowrap",
+    color: "var(--text)",
+    background: "var(--surface)",
+    border: "1px solid var(--border-strong)",
+    borderRadius: "999px",
   };
 
   // La réponse d'un outil arrive en texte JSON, parfois enveloppée dans le
@@ -119,6 +150,12 @@
       if (MediaRecorder.isTypeSupported(candidats[i])) return candidats[i];
     }
     return "";
+  }
+
+  function couper(flux) {
+    flux.getTracks().forEach(function (t) {
+      t.stop();
+    });
   }
 
   function duree(ms) {
@@ -270,12 +307,11 @@
 
   // Le texte de la dictée s'écrit dans le champ, grisé, tant qu'elle n'est pas
   // finie (`chat.setDraft` de l'application) : le définitif, puis le
-  // provisoire du segment en cours ; un état (chargement…) tant que rien n'est
-  // dit. `fermer` rend le champ normal, avec le texte posé par `setText`.
-  // Une application sans `setDraft` reçoit le texte définitif en clair.
+  // provisoire du segment en cours. `fermer` rend le champ normal, avec le
+  // texte posé par `setText`. Une application sans `setDraft` reçoit le texte
+  // définitif en clair.
   function Sous_titre(avant) {
     this.debut = avant && !/\s$/.test(avant) ? avant + " " : avant || "";
-    this.etat = "";
     this.definitif = "";
     this.provisoire = "";
     this.ferme = false;
@@ -284,11 +320,7 @@
     var a = api();
     if (this.ferme || !a || !a.chat || typeof a.chat.setDraft !== "function") return;
     var dit = [this.definitif, this.provisoire].filter(Boolean).join(" ");
-    a.chat.setDraft(this.debut + (dit || this.etat));
-  };
-  Sous_titre.prototype.statut = function (texte) {
-    this.etat = texte || "";
-    this.poser();
+    a.chat.setDraft(dit ? this.debut + dit : this.debut);
   };
   Sous_titre.prototype.montrer = function (definitif, provisoire) {
     this.definitif = definitif || "";
@@ -534,11 +566,15 @@
   class LocarynDictaphoneBtn extends HTMLElement {
     constructor() {
       super();
-      this.etat = "repos"; // repos | ecoute | transcription
+      this.etat = "repos"; // repos | preparation | ecoute | transcription
       // L'écoute en cours : son flux, son enregistreur, ses morceaux. Une
       // écoute précédente qui finirait en retard ne touche pas à celle-ci.
       this.ecoute = null;
+      // La demande de micro en cours : annulée, sa réponse est ignorée.
+      this.demande = null;
       this.anim = 0;
+      this.ligne = null;
+      this.statut = "";
       this.surTouche = this.surTouche.bind(this);
     }
 
@@ -549,98 +585,142 @@
       // demande quand la main approche du bouton, pas au chargement.
       this.addEventListener("pointerenter", approche);
       this.addEventListener("focusin", approche);
+      if (!this.bouton) this.construire();
       this.render();
     }
 
     disconnectedCallback() {
       cancelAnimationFrame(this.anim);
       document.removeEventListener("keydown", this.surTouche, true);
+      this.demande = null;
       if (this.ecoute) this.fermer(this.ecoute, true);
+      else if (this.etat === "preparation") this.etat = "repos";
+      this.retirerLigne();
+    }
+
+    // Un seul bouton pour toute la vie de l'élément : il change d'icône, jamais
+    // de taille, et garde le focus d'un état à l'autre.
+    construire() {
+      var self = this;
+      this.bouton = el("button", { type: "button", class: "locaryn-chip-btn" }, COTE);
+      this.bouton.addEventListener("click", function () {
+        if (self.etat === "repos") self.demarrer();
+        else if (self.etat === "ecoute") self.arreter(false);
+        else if (self.etat === "preparation") self.arreter(true);
+      });
+      this.append(this.bouton);
     }
 
     render() {
       cancelAnimationFrame(this.anim);
-      this.replaceChildren();
-      if (this.etat === "ecoute") return this.renderEcoute();
-      if (this.etat === "transcription") return this.renderTranscription();
-      var bouton = el(
-        "button",
-        { type: "button", class: "locaryn-chip-btn", title: "Dicter un message", "aria-label": "Dicter un message" },
-        null,
-        [icone(MIC)],
-      );
-      var self = this;
-      bouton.addEventListener("click", function () {
-        self.demarrer();
-      });
-      this.append(bouton);
+      this.retirerLigne();
+      var vue = {
+        repos: { icone: MIC, titre: "Dicter un message" },
+        preparation: { icone: ATTENTE, titre: "Annuler la dictée" },
+        ecoute: { icone: STOP, titre: "Terminer la dictée" },
+        transcription: { icone: ATTENTE, titre: "Transcription en cours" },
+      }[this.etat];
+      var b = this.bouton;
+      b.replaceChildren(icone(vue.icone));
+      b.title = vue.titre;
+      b.setAttribute("aria-label", vue.titre);
+      b.toggleAttribute("data-arreter", this.etat === "ecoute");
+      if (this.etat === "transcription") b.setAttribute("aria-disabled", "true");
+      else b.removeAttribute("aria-disabled");
+      b.style.cursor = this.etat === "transcription" ? "default" : "pointer";
+      b.style.background = this.etat === "ecoute" ? "var(--accent)" : "";
+      b.style.color = this.etat === "ecoute" ? "var(--on-accent)" : this.etat === "repos" ? "" : "var(--accent)";
+      b.style.borderColor = this.etat === "repos" ? "" : "var(--accent)";
+      b.style.boxShadow = "";
+      if (this.etat === "repos") {
+        this.statut = "";
+        return;
+      }
+      if (this.etat !== "ecoute") this.tourner(b.firstChild);
+      this.poserLigne();
     }
 
-    renderEcoute() {
+    tourner(noeud) {
+      if (!noeud.animate || mouvementReduit()) return;
+      noeud.animate([{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }], { duration: 900, iterations: Infinity });
+    }
+
+    /** Ce que dit la ligne d'état, à la place du libellé de l'état. */
+    dire(texte) {
+      this.statut = texte || "";
+      if (this.libelle) this.libelle.textContent = this.texteEtat();
+    }
+
+    texteEtat() {
+      if (this.statut) return this.statut;
+      if (this.etat === "preparation") return "Ouverture du micro…";
+      if (this.etat === "transcription") return "Transcription…";
+      return "À l'écoute";
+    }
+
+    // La ligne d'état, posée au-dessus de la carte de saisie : elle recouvre,
+    // elle ne pousse rien.
+    poserLigne() {
+      var carte = this.closest(".locaryn-composer-card");
+      if (carte && getComputedStyle(carte).position === "static") carte.style.position = "relative";
+      this.libelle = el("span", { role: "status", "aria-live": "polite" }, { overflow: "hidden", textOverflow: "ellipsis", minWidth: "0" }, [
+        this.texteEtat(),
+      ]);
+      var contenu = [this.libelle];
+      if (this.etat === "ecoute") {
+        var barres = [];
+        for (var i = 0; i < BARRES; i++) {
+          barres.push(
+            el("span", { "data-barre": "" }, {
+              display: "block",
+              width: "3px",
+              height: "4px",
+              borderRadius: "2px",
+              background: "var(--accent)",
+              transition: "height 80ms linear",
+            }),
+          );
+        }
+        var temps = el("span", { "data-temps": "" }, { flex: "none", fontFamily: "var(--font-mono)", fontSize: "11px", minWidth: "32px" }, ["0:00"]);
+        contenu = [
+          el("span", { "aria-hidden": "true" }, { display: "inline-flex", flex: "none", alignItems: "center", gap: "2px", height: "18px" }, barres),
+          temps,
+          this.libelle,
+        ];
+      } else {
+        this.compte = el("span", { "aria-hidden": "true" }, { flex: "none", fontFamily: "var(--font-mono)", fontSize: "11px", color: "var(--text-faint)" });
+        contenu.push(this.compte);
+      }
+      if (this.etat !== "transcription") contenu.push(this.croix());
+      this.ligne = el("div", { class: "locaryn-composer-etat", role: "group", "aria-label": "Dictée" }, LIGNE, contenu);
+      if (this.etat === "transcription") this.ligne.style.paddingRight = "12px";
+      this.append(this.ligne);
+      if (this.etat === "ecoute") this.animerOnde(barres, temps);
+      else this.compter();
+    }
+
+    retirerLigne() {
+      if (this.ligne) this.ligne.remove();
+      this.ligne = null;
+      this.libelle = null;
+      this.compte = null;
+    }
+
+    croix() {
       var self = this;
-      var annuler = el(
+      var b = el(
         "button",
         { type: "button", class: "locaryn-btn-ghost", title: "Annuler (Échap)", "aria-label": "Annuler la dictée" },
-        Object.assign({}, ROND, { background: "none", color: "inherit" }),
+        Object.assign({}, COTE, { border: "0", background: "none", color: "inherit", cursor: "pointer" }),
         [icone(CROIX)],
       );
-      annuler.addEventListener("click", function () {
+      b.addEventListener("click", function () {
         self.arreter(true);
       });
-      var barres = [];
-      for (var i = 0; i < BARRES; i++) {
-        barres.push(
-          el("span", { "data-barre": "" }, {
-            display: "block",
-            width: "3px",
-            height: "4px",
-            borderRadius: "2px",
-            background: "var(--accent)",
-            transition: "height 80ms linear",
-          }),
-        );
-      }
-      var onde = el("span", { "aria-hidden": "true" }, { display: "inline-flex", alignItems: "center", gap: "2px", height: "18px" }, barres);
-      var temps = el("span", { "data-temps": "" }, { fontFamily: "var(--font-mono)", fontSize: "11px", minWidth: "30px" }, ["0:00"]);
-      var arreter = el(
-        "button",
-        { type: "button", title: "Terminer la dictée", "aria-label": "Terminer la dictée", "data-arreter": "" },
-        Object.assign({}, ROND, { background: "var(--accent)", color: "var(--on-accent)" }),
-        [icone(STOP)],
-      );
-      arreter.addEventListener("click", function () {
-        self.arreter(false);
-      });
-      var pastille = el(
-        "span",
-        { class: "locaryn-chip-btn locaryn-chip-on", role: "group", "aria-label": "Dictée en cours" },
-        { gap: "8px", paddingRight: "4px" },
-        [annuler, onde, temps, arreter],
-      );
-      this.append(pastille);
-      arreter.focus();
-      this.animerOnde(barres, temps);
+      return b;
     }
 
-    renderTranscription() {
-      var points = [];
-      for (var i = 0; i < 3; i++) {
-        points.push(
-          el("span", null, { display: "block", width: "5px", height: "5px", borderRadius: "50%", background: "currentColor", opacity: "0.35" }),
-        );
-      }
-      var libelle = el("span", null, null, ["Transcription…"]);
-      var statut = el(
-        "span",
-        { class: "locaryn-chip-btn", role: "status", "aria-live": "polite" },
-        { gap: "8px", cursor: "default" },
-        [el("span", { "aria-hidden": "true" }, { display: "inline-flex", gap: "3px", alignItems: "center" }, points), libelle],
-      );
-      this.append(statut);
-      this.animerPoints(points, libelle);
-    }
-
-    // L'onde suit le niveau réel du micro, réparti sur les barres.
+    // L'onde et le halo suivent le niveau réel du micro.
     animerOnde(barres, temps) {
       var ecoute = this.ecoute;
       var analyseur = ecoute && ecoute.analyseur;
@@ -652,35 +732,36 @@
         if (donnees) {
           analyseur.getByteFrequencyData(donnees);
           var pas = Math.floor(donnees.length / BARRES) || 1;
+          var fort = 0;
           for (var i = 0; i < barres.length; i++) {
             var v = donnees[i * pas] / 255;
-            barres[i].style.height = Math.max(4, Math.round(4 + v * 14)) + "px";
+            fort = Math.max(fort, v);
+            barres[i].style.height = Math.round(4 + v * 14) + "px";
           }
+          // Une ombre ne prend pas de place : le bouton garde ses 32 px.
+          self.bouton.style.boxShadow = "0 0 0 " + (fort * 5).toFixed(1) + "px color-mix(in srgb, var(--accent) 30%, transparent)";
         }
         self.anim = requestAnimationFrame(tick);
       };
       tick();
     }
 
-    animerPoints(points, libelle) {
+    /** Le temps d'attente, dès qu'il se remarque. */
+    compter() {
       var depart = Date.now();
       var self = this;
+      var compte = this.compte;
       var tick = function () {
-        if (self.etat !== "transcription") return;
-        var t = (Date.now() - depart) / 1000;
-        for (var i = 0; i < points.length; i++) {
-          var phase = Math.max(0, Math.sin(t * 6 - i * 0.9));
-          points[i].style.opacity = String(0.35 + phase * 0.65);
-          if (!mouvementReduit()) points[i].style.transform = "translateY(" + -phase * 3 + "px)";
-        }
-        if (t > 6) libelle.textContent = "Transcription… " + Math.floor(t) + " s";
+        if (self.compte !== compte || !compte) return;
+        var t = Math.floor((Date.now() - depart) / 1000);
+        compte.textContent = t >= 4 ? t + " s" : "";
         self.anim = requestAnimationFrame(tick);
       };
       tick();
     }
 
     surTouche(e) {
-      if (e.key === "Escape" && this.etat === "ecoute") {
+      if (e.key === "Escape" && (this.etat === "ecoute" || this.etat === "preparation")) {
         e.preventDefault();
         this.arreter(true);
       }
@@ -692,10 +773,25 @@
         return;
       }
       var self = this;
-      // Le mode (direct ou classique) se décide avant d'ouvrir le micro ; la
-      // réponse est rapide et gardée pour la session.
+      var demande = {};
+      this.demande = demande;
+      this.etat = "preparation";
+      document.addEventListener("keydown", this.surTouche, true);
+      this.render();
+      var micro = navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      // Annulé avant que le micro ne s'ouvre : il se referme aussitôt.
+      micro.then(
+        function (flux) {
+          if (self.demande !== demande) couper(flux);
+        },
+        function (e) {
+          console.warn("[dictaphone] micro :", e);
+        },
+      );
+      // Le mode (direct ou classique) se décide avant d'écouter ; la réponse
+      // est rapide et gardée pour la session.
       Promise.all([
-        navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }),
+        micro,
         // Une réponse très lente ne retient pas le micro indéfiniment : passé
         // 6 s, la dictée part en classique.
         Promise.race([
@@ -709,12 +805,26 @@
         ]),
       ])
         .then(function (r) {
+          if (self.demande !== demande) return couper(r[0]);
+          self.demande = null;
           self.ouvrir(r[0]);
         })
         .catch(function (e) {
+          // Annulé entre-temps : plus rien à dire, une autre dictée est
+          // peut-être déjà en cours.
+          if (self.demande !== demande && !(self.demande === null && self.etat === "preparation")) return;
+          self.abandonner();
           var refus = e && (e.name === "NotAllowedError" || e.name === "SecurityError");
           toast(refus ? "L'accès au micro a été refusé." : "Micro indisponible : " + (e && e.message), "error");
         });
+    }
+
+    /** Revenir au repos sans avoir écouté. */
+    abandonner() {
+      this.demande = null;
+      document.removeEventListener("keydown", this.surTouche, true);
+      this.etat = "repos";
+      this.render();
     }
 
     ouvrir(flux) {
@@ -739,7 +849,9 @@
       ecoute.avant = a && a.chat ? a.chat.getText() : "";
       ecoute.textes = [];
       ecoute.sousTitre = new Sous_titre(ecoute.avant);
-      ecoute.sousTitre.statut("Préparation de la dictée en direct… parlez, rien ne sera perdu");
+      // Le champ garde ce qui y était, en lecture seule : la dictée s'y ajoute.
+      ecoute.sousTitre.poser();
+      this.dire("Préparation du direct… parlez, rien ne sera perdu");
       ecoute.moteur = new Direct(ecoute, {
         provisoire: function (t) {
           if (self.ecoute !== ecoute) return;
@@ -759,14 +871,14 @@
         },
         echec: function (message) {
           console.warn("[dictaphone] direct :", message);
-          ecoute.sousTitre.statut("Direct interrompu : la dictée sera transcrite à la fin.");
+          if (self.ecoute === ecoute) self.dire("Direct interrompu : transcription à la fin");
         },
       });
       ecoute.moteur
         .demarrer(navigator.language || "auto")
         .then(function () {
           var gpu = ecoute.moteur.moteur && ecoute.moteur.moteur.device === "cpu" ? " (processeur)" : "";
-          ecoute.sousTitre.statut(gpu ? "À l'écoute" + gpu + "…" : "À l'écoute…");
+          if (self.ecoute === ecoute) self.dire(gpu ? "À l'écoute" + gpu : "");
         })
         .catch(function (e) {
           console.warn("[dictaphone] démarrage du direct :", e);
@@ -799,11 +911,17 @@
         var a = api();
         if (a && a.chat) a.chat.setText(ecoute.avant);
         ecoute.sousTitre.fermer();
+        // Annulée : le micro se ferme et le bouton revient tout de suite, sans
+        // attendre les envois en cours.
+        ecoute.moteur.echoue = true;
+        ecoute.moteur.file = [];
+        this.etat = "repos";
+        this.render();
       } else {
+        this.statut = "Finalisation…";
         this.etat = "transcription";
         this.render();
       }
-      ecoute.sousTitre.statut(ecoute.annule ? "" : "Finalisation…");
       // Un moteur qui ne répond plus ne garde pas le bandeau à l'écran : passé
       // ce délai, le texte déjà dicté reste tel quel dans le champ.
       var delai = new Promise(function (r) {
@@ -813,20 +931,21 @@
       });
       Promise.race([ecoute.moteur.terminer(), delai]).then(function (issue) {
         self.liberer(ecoute);
+        if (ecoute.annule) return;
         if (issue === "delai") {
           ecoute.moteur.echoue = true;
           ecoute.moteur.file = [];
           ecoute.sousTitre.fermer();
           self.etat = "repos";
           self.render();
-          if (!ecoute.annule) toast("La transcription en direct ne répond plus ; le texte déjà dicté est conservé.", "warning");
+          toast("La transcription en direct ne répond plus ; le texte déjà dicté est conservé.", "warning");
           return;
         }
-        if (!ecoute.annule && ecoute.moteur.echoue) return self.reprendreClassique(ecoute);
+        if (ecoute.moteur.echoue) return self.reprendreClassique(ecoute);
         ecoute.sousTitre.fermer();
         self.etat = "repos";
         self.render();
-        if (!ecoute.annule && !ecoute.textes.length) toast("Rien n'a été compris. Réessayez plus près du micro.", "warning");
+        if (!ecoute.textes.length) toast("Rien n'a été compris. Réessayez plus près du micro.", "warning");
       });
     }
 
@@ -908,6 +1027,7 @@
     }
 
     arreter(annuler) {
+      if (this.etat === "preparation") return this.abandonner();
       var ecoute = this.ecoute;
       if (!ecoute) return;
       document.removeEventListener("keydown", this.surTouche, true);
@@ -923,9 +1043,7 @@
     }
 
     liberer(ecoute) {
-      ecoute.flux.getTracks().forEach(function (t) {
-        t.stop();
-      });
+      couper(ecoute.flux);
       if (ecoute.contexte) {
         ecoute.contexte.close().catch(function (e) {
           console.warn("[dictaphone] fermeture audio :", e);

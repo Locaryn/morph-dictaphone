@@ -7,9 +7,10 @@ whisper. Rien n'est envoyé ailleurs.
 
 Un micro apparaît à côté du bouton Envoyer.
 
-- **Cliquer** ouvre le micro : une onde suit la voix, un compteur dit depuis
-  combien de temps on parle.
-- **Recliquer** (le carré) termine ; **Échap** ou la croix annule.
+- **Cliquer** ouvre le micro : un halo suit la voix, et une ligne posée
+  au-dessus du champ montre l'onde et la durée. Le bouton garde sa taille.
+- **Recliquer** (le carré) termine ; **Échap** ou la croix annule, même pendant
+  l'ouverture du micro.
 - Le texte s'écrit dans le champ de saisie, à la suite de ce qui y est déjà.
   Rien n'est envoyé tant qu'on n'a pas appuyé sur Envoyer.
 
@@ -24,13 +25,14 @@ lente, mais elle aboutit.
 ## La dictée en direct
 
 Avec le modèle **Nemotron 3.5 ASR** (NVIDIA, `nvidia/nemotron-3.5-asr-streaming-0.6b`,
-licence OpenMDW-1.1), le texte s'affiche au-dessus du champ **pendant qu'on
+licence OpenMDW-1.1), le texte s'écrit dans le champ, grisé, **pendant qu'on
 parle** :
 
-- le texte provisoire, atténué, se complète à chaque bloc de 160 ms ;
-- à chaque pause (700 ms de silence), la phrase s'écrit dans le champ ;
+- le texte provisoire se complète à chaque bloc de 160 ms ;
+- à chaque pause (700 ms de silence), la phrase est retenue ;
 - un instant plus tard, sa repasse complète la remplace (ponctuation finale,
-  majuscule, contexte entier).
+  majuscule, contexte entier) ;
+- à la fin, le texte devient normal et modifiable.
 
 Le modèle s'installe depuis le catalogue des modèles, catégorie
 **Transcription** (choisir la variante `model.safetensors`, 2,6 Go). Il n'est

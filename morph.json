@@ -2,7 +2,7 @@
   "$schema": "https://locaryn.dev/schema/morph.json/v0.1",
   "apiVersion": "0.1",
   "name": "morph-dictaphone",
-  "version": "2.5.0-beta.5",
+  "version": "2.5.0-beta.6",
   "description": "Transcrire un enregistrement sur la machine, par whisper, et dicter en direct : le texte s'affiche pendant qu'on parle (Nemotron 3.5 ASR). Rien n'est envoyé ailleurs.",
   "author": "Locaryn Team",
   "license": "Apache-2.0",
@@ -66,6 +66,14 @@
   "beta": true,
   "stability": "untested",
   "versions": [
+    {
+      "version": "2.5.0-beta.6",
+      "is_beta": true,
+      "summary": "Le bouton micro garde sa taille dans tous ses états, la ligne d'état flotte au-dessus du champ, et la dictée s'annule même pendant l'ouverture du micro.",
+      "tag": "v2.5.0-beta.6",
+      "released_at": "2026-12-23",
+      "install_source": "Locaryn/morph-dictaphone@v2.5.0-beta.6"
+    },
     {
       "version": "2.5.0-beta.5",
       "is_beta": true,
